@@ -168,5 +168,20 @@ We can see pretty clearly that the fix for bad pre-training is doing most of the
 
 Aside from my own criticisms, there's also a few issues that the authors themselves bring up. The most notable are the complexity of the system and the computational cost - since most of the subsystems rely on additional pre-training or the use of helper LLMs, this system has a lot of moving parts and can become very fragile and very expensive depending on your exact choices of model.
 
+## References
+### Paper Cited
+Xue, Chao, et al. "Why Supervised Fine-Tuning Fails to Learn: A Systematic Study of Incomplete Learning in Large Language Models." *Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)*, Association for Computational Linguistics, July 2026, pp. 30186–30213, https://doi.org/10.18653/v1/2026.acl-long.1393.
 
+### Additional Resources
+**Curriculum learning:** Depicts curriculum learning (simpler problems into harder ones) as a direct example of how the order training examples are presented to the model drastically decide performance.
 
+Yoshua Bengio, Jérôme Louradour, Ronan Collobert, and Jason Weston. 2009. Curriculum learning. In Proceedings of the 26th annual international conference on machine learning, pages 41–48.
+
+**Competence-based Curriculum Learning for Neural Machine Translation:** Shows a concrete performance improvement for curriculum learning in comparison to uniformly distributed training samples, reinforcing the point above for the Left-Side Forgetting section of this paper.
+
+Emmanouil Antonios Platanios, Otilia Stretcu, Graham Neubig, Barnabas Poczos, and Tom M Mitchell. 2019. Competence-based curriculum learning for neural machine translation. arXiv preprint arXiv:1903.09848.
+
+**Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?:** Shows that LLMs learn SFT examples containing knowledge new to the base model much more slowly than familiar ones, which is the same effect behind the **Bad Pre-training** category above.
+
+Gekhman, Zorik, et al. "Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?" *Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing*, Association for Computational Linguistics, Nov. 2024, pp. 7765–7784, https://doi.org/10.18653/v1/2024.emnlp-main.444.
+ 
