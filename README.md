@@ -29,35 +29,139 @@ networks. (original, correct)
 By forcing the model to choose between four options, we can convert its otherwise ambiguous and free-form answers into something more quantifiable. Then, we run a set of Best-of-N 5 trials to test its accuracy, where "Best-of-N 5" just means to run five inferences and pick the answer with the highest probability among *all five probability distributions*. If the Best-of-N 5 accuracy of a training example is below 20%, we flag it for diagnostics and send it through to the algorithms below.
 
 ## Bad Pre-training - Knowledge Enhancement
-Sometimes SFT fails on a model because the model simply has no idea what the training example is even talking about- it was never pre-trained with the necessary information to understand the problem! For example, if a model never had any legal documents or textbooks in its pre-training corpus, then it would struggle to learn on even the finest of legal SFT datasets. To test the base model's understanding of the material, we simply use traditional NLP software to convert the text of each (original) SFT example into subject-object-predicate triplets. Then, we can have the base model attempt to predict the predicate of each triplet from the subject and object, and supply additional pre-training data for the triplets it fails at:
+Sometimes SFT fails on a model because the model simply has no idea what the training example is even talking about- it was never pre-trained with the necessary information to understand the problem! For example, if a model never had any legal documents or textbooks in its pre-training corpus, then it would struggle to learn on even the finest of legal SFT datasets. To test the base model's understanding of the material, we simply use traditional NLP software to convert the text of each (original) SFT example into subject-predicate-object triplets. Then, we can have the base model attempt to predict the object of each triplet from the subject and predicate, and supply additional pre-training data for the triplets it fails at:
 
-[ALGORITHM 1 HERE]
+**Algorithm 1: Knowledge continued pre-training** (condensed from the paper, Appendix A.3)
+
+```text
+Input:  base model M, SFT dataset D, general pre-training corpus C_gen
+Output: fine-tuned model M_sft
+
+ 1  U ← samples of D that are still unlearned after SFT
+ 2  K_blind ← ∅
+ 3  for each sample x in U:
+ 4      for each triplet (s, r, o) in extract_triplets(x):        ▷ subject, relation, object
+ 5          ask M to predict o from (s, r)
+ 6          if pass@10 < 0.2 and BoN-5 accuracy < 0.1:
+ 7              K_blind ← K_blind ∪ {(s, r, o)}                    ▷ knowledge M never learned
+ 8  C_new ← ∅
+ 9  for each entity e in K_blind:
+10      C_new ← C_new ∪ retrieve_docs(e)                           ▷ WikiData, web search, …; ~20 docs per area
+11  M ← continue_pretrain(M, mix(C_gen, C_new, ratio = 0.8 : 0.2))
+12  M_sft ← SFT(M, D)                                              ▷ re-run SFT, measure the gain
+13  return M_sft
+```
 
 ## PT/SFT Conflict - Knowledge Enhancement
 It is also possible that the base model *is* pre-trained with the right kind of information, but its pre-training actually conflicts with what the SFT example is trying to accomplish. To diagnose this, we just need to look for examples where the model consistently predicts the *wrong* answer, and then supply additional pre-training data to correct it like with step 1:
 
-[ALGORITHM 2 HERE]
+**Algorithm 2: High-confidence error detection + continued pre-training** (condensed from the paper, Appendix B.2)
+
+```text
+Input:  base model M, SFT dataset D, general corpus C_gen,
+        confidence threshold T_conf, mixing ratio α
+Output: fine-tuned model M_sft
+
+ 1  E ← ∅
+ 2  for each (x, y_sft) in D:
+ 3      y_hat ← argmax_y P_M(y | x)                                ▷ base model's preferred answer
+ 4      if y_hat ≠ y_sft and P_M(y_hat | x) > T_conf:
+ 5          E ← E ∪ {(x, y_sft)}                                   ▷ high-confidence error (Eq. 6)
+ 6  C_fix ← ∅
+ 7  for each (x, y_sft) in E:
+ 8      C_fix ← C_fix ∪ retrieve_knowledge(x, y_sft)
+ 9  M ← continue_pretrain(M, mix(C_gen, C_fix, α))
+10  M_sft ← SFT(M, D)
+11  return M_sft
+```
+
+*The paper doesn't give values for T_conf or α.*
 
 ## SFT/SFT Conflict - Conflict Bucketing
 Another possible issue is that SFT examples contradict each other. For example, one might suggest a certain solution a problem where another suggests a wildly different solution to a very similar problem. This introduces noise and confusion to the model, so we need to look for similar training examples and ensure they don't conflict. To do this, we can use SentenceBERT to convert each training example into a single embedding and put examples with similar embeddings into different training batches:
 
-[ALGORITHM 3 HERE]
+**Algorithm 3: Conflict detection and bucketing** (condensed from the paper, Appendix C.2)
+
+```text
+Input:  SFT dataset D, similarity threshold X, number of buckets B,
+        external judge model J (GPT-4 in the paper)
+Output: cleaned dataset D', bucket assignment
+
+ 1  G ← ∅                                                          ▷ conflict groups
+ 2  for each pair (x_i, x_j) in D:
+ 3      if cos(SBERT(x_i), SBERT(x_j)) > X:                        ▷ candidate conflict
+ 4          c_i ← J(x_i is correct?);  c_j ← J(x_j is correct?)
+ 5          if not c_i: remove x_i from D
+ 6          if not c_j: remove x_j from D
+ 7          if c_i and c_j: add {x_i, x_j} to G                    ▷ merge groups that share a sample
+ 8  for each group g in G:
+ 9      spread the samples of g evenly across buckets 1..B         ▷ conflicting samples never share a mini-batch
+10  assign all remaining samples to buckets as usual
+11  re-evaluate the bucket assignment every K training steps
+12  return D', buckets
+```
+
+*The paper doesn't give values for X or B.*
 
 ## Left-Side Forgetting: Dynamic Shuffling
-You could also have an issue where, despite not being too contradictory with each other or the pre-trained model, later training examples will simply overwrite the knowledge of earlier ones. This can be fixed using a dynamic shuffling system that optimizes for the cirriculum (training order) with the least validation loss:
+You could also have an issue where, despite not being too contradictory with each other or the pre-trained model, later training examples will simply overwrite the knowledge of earlier ones. This can be fixed using a dynamic shuffling system: the data is shuffled globally, and every few hundred steps the model's accuracy on each dataset is re-checked. If a dataset's accuracy has dropped, its examples are resampled into the upcoming training batches so that knowledge gets refreshed before it's lost:
 
-[ALGORITHM 4 HERE]
+**Algorithm 4: Dynamic resampling** (condensed from the paper, Appendix D)
+
+```text
+Input:  model M, SFT datasets D_1 … D_m, development sets,
+        evaluation interval K = 500 steps, drop threshold T_drop = 5% (relative)
+Output: fine-tuned model M
+
+ 1  shuffle all samples of D_1 … D_m together
+ 2  for each D_i: acc_prev(D_i) ← accuracy of M on D_i's dev set
+ 3  while training is not finished:
+ 4      train M for K steps
+ 5      for each dataset D_i:
+ 6          acc_now ← accuracy of M on D_i's dev set
+ 7          if (acc_prev(D_i) − acc_now) / acc_prev(D_i) > T_drop:
+ 8              resample D_i into the upcoming training batches    ▷ refresh knowledge being forgotten
+ 9          acc_prev(D_i) ← acc_now
+10  return M
+```
 
 ## Insufficient Training: Stop Loss
-This one is pretty basic. Instead of messing with the data itself, we can ensure optimal training by making sure the model only stops fine-tuning when validation error goes down. Same thing you've seen 100 times elsewhere.
+This one is pretty basic. Instead of messing with the data itself, we can ensure optimal training by making sure the model keeps adding epochs and only stops fine-tuning when validation error starts going up. Same thing you've seen 100 times elsewhere.
 
-[ALGORITHM 5 HERE]
+**Algorithm 5: Epoch increment strategy** (condensed from the paper)
+
+```text
+Input:  model M, SFT dataset D, validation set V, tolerance δ = 0.01
+Output: fine-tuned model at the best epoch count
+
+ 1  e ← 1
+ 2  train M on D for 1 epoch;  L_prev ← validation loss on V
+ 3  loop:
+ 4      checkpoint ← M
+ 5      e ← e + 1
+ 6      train M on D for 1 more epoch;  L_now ← validation loss on V
+ 7      if L_now > L_prev + δ:                                     ▷ stopping condition (Eq. 7)
+ 8          return checkpoint                                       ▷ the previous epoch was optimal
+ 9      L_prev ← L_now
+```
 
 ## Results & Critique
 
 To test this pipeline in a live setting, the authors attempted to fine-tune multiple different open source models on a variety of SFT datasets across a wide variety of topics (finance, law, common sense, etc). This table gives an idea of the accuracy improvements:
 
-[TABLE FOR PERCENT IMPROVEMENTS GOES HERE]
+Accuracy (%) before → after each fix. Changes are in percentage points.
+
+| Fix | Source | Qwen-7B | Qwen-14B | LLaMA-7B | LLaMA-13B |
+|---|---|---|---|---|---|
+| 1. Bad pre-training (knowledge CPT) | Figure 4 (MedQA, LegalBench, FinanceBench) | — | — | — | — |
+| 2. PT/SFT conflict (CPT calibration) | Table 1, ARC | 68.1 → 70.9 (+2.8) | 71.2 → 73.7 (+2.5) | 66.3 → 68.8 (+2.5) | 69.1 → 71.3 (+2.2) |
+| 3. SFT/SFT conflict (bucketing) | Table 2 | 82.3 → 85.1 (+2.8) | 84.5 → 87.2 (+2.7) | 81.8 → 84.3 (+2.5) | 83.6 → 86.5 (+2.9) |
+| 4. Left-side forgetting (dynamic resampling) | Table 2 | 78.5 → 79.8 (+1.3) | 79.3 → 80.5 (+1.2) | 77.9 → 79.1 (+1.2) | 78.7 → 80.2 (+1.5) |
+| 5. Insufficient training (epoch increment) | Table 2 | 88.2 → 90.1 (+1.9) | 89.5 → 91.3 (+1.8) | 87.8 → 89.7 (+1.9) | 88.9 → 90.8 (+1.9) |
+
+- **Fix 1** is reported per domain rather than per model: gains of **+9.4 to +14.1** points (e.g. +12.5 on MedQA).
+- **Fix 2** gains range from **+1.6** (LLaMA2-13B on SocialIQA) to **+2.8** (Qwen-7B on ARC) across Table 1's benchmarks; only ARC is shown here. The LLaMA rows in this table are LLaMA2 models.
+- **Fix 4** also improves ROUGE-L on the *first* 10% of summarization data from 0.41 to 0.53 (Table 11), which is where forgetting hits hardest.
 
 We can see pretty clearly that the fix for bad pre-training is doing most of the heavy lifting. While I'm not sure exactly why this is, I think it has to do with the directness of the first method in comparison to the other four. The pre-training knowledge enchancer is very direct in both identifying the issue (tests knowledge triplets directly) and resolving it (adding more information for the base model to pre-train on). In comparison:
 
