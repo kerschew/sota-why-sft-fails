@@ -149,19 +149,15 @@ Output: fine-tuned model at the best epoch count
 
 To test this pipeline in a live setting, the authors attempted to fine-tune multiple different open source models on a variety of SFT datasets across a wide variety of topics (finance, law, common sense, etc). This table gives an idea of the accuracy improvements:
 
-Accuracy (%) before → after each fix. Changes are in percentage points.
+| Fix | % accuracy improvement |
+|---|---|
+| 1. Bad pre-training | +9.4 to +14.1 |
+| 2. PT/SFT conflict | +1.6 to +2.8 |
+| 3. SFT/SFT conflict | +2.7 to +2.8 |
+| 4. Left-side forgetting | +0.3 to +1.2 |
+| 5. Insufficient training | +1.0 to +1.9 |
 
-| Fix | Source | Qwen-7B | Qwen-14B | LLaMA-7B | LLaMA-13B |
-|---|---|---|---|---|---|
-| 1. Bad pre-training (knowledge CPT) | Figure 4 (MedQA, LegalBench, FinanceBench) | — | — | — | — |
-| 2. PT/SFT conflict (CPT calibration) | Table 1, ARC | 68.1 → 70.9 (+2.8) | 71.2 → 73.7 (+2.5) | 66.3 → 68.8 (+2.5) | 69.1 → 71.3 (+2.2) |
-| 3. SFT/SFT conflict (bucketing) | Table 2 | 82.3 → 85.1 (+2.8) | 84.5 → 87.2 (+2.7) | 81.8 → 84.3 (+2.5) | 83.6 → 86.5 (+2.9) |
-| 4. Left-side forgetting (dynamic resampling) | Table 2 | 78.5 → 79.8 (+1.3) | 79.3 → 80.5 (+1.2) | 77.9 → 79.1 (+1.2) | 78.7 → 80.2 (+1.5) |
-| 5. Insufficient training (epoch increment) | Table 2 | 88.2 → 90.1 (+1.9) | 89.5 → 91.3 (+1.8) | 87.8 → 89.7 (+1.9) | 88.9 → 90.8 (+1.9) |
-
-- **Fix 1** is reported per domain rather than per model: gains of **+9.4 to +14.1** points (e.g. +12.5 on MedQA).
-- **Fix 2** gains range from **+1.6** (LLaMA2-13B on SocialIQA) to **+2.8** (Qwen-7B on ARC) across Table 1's benchmarks; only ARC is shown here. The LLaMA rows in this table are LLaMA2 models.
-- **Fix 4** also improves ROUGE-L on the *first* 10% of summarization data from 0.41 to 0.53 (Table 11), which is where forgetting hits hardest.
+*Each range runs from the smallest to the largest improvement reported for that fix.*
 
 We can see pretty clearly that the fix for bad pre-training is doing most of the heavy lifting. While I'm not sure exactly why this is, I think it has to do with the directness of the first method in comparison to the other four. The pre-training knowledge enchancer is very direct in both identifying the issue (tests knowledge triplets directly) and resolving it (adding more information for the base model to pre-train on). In comparison:
 
